@@ -149,16 +149,66 @@ public sealed class HistoryStoreTests : IDisposable
     }
 
     [Fact]
-    public void Save_reads_again_and_goes_ahead_once_the_file_can_be_read()
+    public void Save_stays_refused_after_the_file_can_be_read_again_until_Load_is_called()
     {
         var items = Items();
         Store().Save(items);
+        var info = new FileInfo(Path.Combine(_dir, "history.dat"));
+        var me = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+        var deny = new System.Security.AccessControl.FileSystemAccessRule(me,
+            System.Security.AccessControl.FileSystemRights.ReadData,
+            System.Security.AccessControl.AccessControlType.Deny);
         var store = Store();
-        using (new FileStream(Path.Combine(_dir, "history.dat"), FileMode.Open, FileAccess.Read, FileShare.None))
-            store.Load();
+        var acl = info.GetAccessControl();
+        acl.AddAccessRule(deny);
+        info.SetAccessControl(acl);
+        try
+        {
+            store.Load().ShouldBeEmpty();
+        }
+        finally
+        {
+            acl = info.GetAccessControl();
+            acl.RemoveAccessRule(deny);
+            info.SetAccessControl(acl);
+        }
 
+        store.LastLoadStatus.ShouldBe(LoadStatus.NotReadNow);
+        store.NeedsLoad.ShouldBeTrue();
+
+        // The lock is gone, but the caller has not received the items: nothing may be written over them.
+        Should.Throw<IOException>(() => store.Save([items[1]]));
+        Store().Load().ShouldBe(items);
+
+        store.Load().ShouldBe(items);
+        store.NeedsLoad.ShouldBeFalse();
         Should.NotThrow(() => store.Save([items[1]]));
         Store().Load().Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public void A_file_that_cannot_be_set_aside_is_left_and_not_overwritten()
+    {
+        var path = Path.Combine(_dir, "history.dat");
+        byte[] junk = [9, 8, 7, 6, 5];
+        File.WriteAllBytes(path, junk);
+        var store = Store();
+
+        // A reader that allows reading but not renaming: the read works, the move to the set-aside name fails.
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            store.Load().ShouldBeEmpty();
+            store.LastLoadStatus.ShouldBe(LoadStatus.NotReadNow);
+            store.NeedsLoad.ShouldBeTrue();
+        }
+
+        Should.Throw<IOException>(() => store.Save(Items()));
+        File.ReadAllBytes(path).ShouldBe(junk);
+
+        store.Load().ShouldBeEmpty();
+        store.LastLoadStatus.ShouldBe(LoadStatus.SetAside);
+        store.NeedsLoad.ShouldBeFalse();
+        Should.NotThrow(() => store.Save(Items()));
     }
 
     [Fact]

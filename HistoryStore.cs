@@ -19,8 +19,11 @@ public enum LoadStatus
 
 /// <summary>
 /// Keeps the history in <c>history.dat</c>, encrypted with DPAPI for the current Windows user.
-/// <see cref="Load"/>, <see cref="Save"/> and <see cref="Delete"/> are serialized by one lock inside the store, so a
-/// Clear (Delete) never races a save in flight; the plugin may call them from any thread.
+/// <see cref="Load"/>, <see cref="Save"/> and <see cref="Delete"/> are serialized by one lock inside the store, so two
+/// file operations never run at once; the plugin may call them from any thread. The lock does not cover the caller's
+/// snapshot: a save may already hold the old list when a Clear runs. So Clear empties the memory, calls
+/// <see cref="Delete"/> and still requests a save (an empty one), so a save that took the old snapshot is followed by one
+/// that removes the file again.
 /// </summary>
 public sealed class HistoryStore(string dataDirectory, IPluginLogger logger, TimeSpan? retryDelay = null)
 {
@@ -38,6 +41,15 @@ public sealed class HistoryStore(string dataDirectory, IPluginLogger logger, Tim
     public LoadStatus LastLoadStatus { get; private set; }
 
     /// <summary>
+    /// True while the last <see cref="Load"/> could not read the existing file (or set it aside): the file holds history
+    /// the caller has not received. Only a <see cref="Load"/> that succeeds (or finds no file), or <see cref="Delete"/>,
+    /// ends this. <see cref="Save"/> throws meanwhile and writes nothing. The caller's save step is: if this is true,
+    /// call <see cref="Load"/>; when that succeeded, merge the loaded items into the in-memory history and then save;
+    /// when it did not, skip this save and try again at the next one.
+    /// </summary>
+    public bool NeedsLoad { get { lock (_gate) return _blocked; } }
+
+    /// <summary>
     /// The saved items; empty when there is no file, or when it cannot be read. A file that is not ours is set aside,
     /// never deleted. A file that cannot be read now (after a few tries) is left alone, <see cref="LastLoadStatus"/> is
     /// <see cref="LoadStatus.NotReadNow"/>, and <see cref="Save"/> refuses to replace it.
@@ -49,19 +61,16 @@ public sealed class HistoryStore(string dataDirectory, IPluginLogger logger, Tim
     }
 
     /// <summary>
-    /// Writes the items through a temporary file; an empty list removes the file. Throws <see cref="IOException"/> while
-    /// the existing file could not be read (after trying to read it again first), so it is not overwritten blind.
+    /// Writes the items through a temporary file; an empty list removes the file. Throws <see cref="IOException"/> and
+    /// writes nothing while <see cref="NeedsLoad"/> is true, so a history the caller never received is not overwritten.
     /// </summary>
     public void Save(IReadOnlyList<ClipboardItem> items)
     {
         lock (_gate)
         {
+            // Only a Load whose items the caller received may lift the block; reading here would discard them.
             if (_blocked)
-            {
-                LoadLocked();
-                if (_blocked)
-                    throw new IOException("history.dat could not be read, so it is not replaced.");
-            }
+                throw new IOException("history.dat could not be read, so it is not replaced. Call Load first.");
 
             if (items.Count == 0)
             {
