@@ -1,0 +1,18 @@
+{
+  "id": "ignis.clipboard",
+  "name": "Clipboard History",
+  "description": "Search and paste text you copied. Keeps your last items encrypted on this PC; skips what password managers mark as private. Type 'cb'.",
+  "version": "1.0.0",
+  "author": "Morten Brudvik",
+  "protocolVersion": 1,
+  "minIgnisVersion": "2.2.0",
+  "run": { "command": "Ignis.Plugin.Clipboard.exe" },
+  "keyword": "cb",
+  "startup": "eager",
+  "permissions": ["clipboard", "paste"],
+  "settings": [
+    { "key": "maxItems", "type": "number", "label": "Items to keep", "min": 10, "max": 1000, "default": 200 },
+    { "key": "maxAgeDays", "type": "number", "label": "Forget items after (days)", "min": 1, "max": 365, "default": 30 }
+  ],
+  "logLevel": "Info"
+}
