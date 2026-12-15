@@ -198,6 +198,59 @@ public sealed class ClipboardPluginTests : IDisposable
     }
 
     [Fact]
+    public async Task Remove_tells_Ignis_the_data_changed_once_and_an_unknown_id_does_not()
+    {
+        var plugin = Plugin();
+        Copy("one");
+
+        await plugin.InvokeAsync(new PluginActionRequest("nope", "remove"), CancellationToken.None);
+        _host.Notifications.ShouldBe(0);
+        await plugin.InvokeAsync(new PluginActionRequest(ClipboardHistory.IdOf("one"), "remove"), CancellationToken.None);
+
+        _host.Notifications.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Clear_tells_Ignis_the_data_changed_and_a_failing_notice_does_not_throw()
+    {
+        var plugin = Plugin();
+        Copy("one");
+        _host.NotifyFails = new TimeoutException("one");
+
+        var outcome = await plugin.InvokeAsync(new PluginActionRequest("x", "clear"), CancellationToken.None);
+
+        outcome.KeepOpen.ShouldBeTrue();
+        _host.Notifications.ShouldBe(1);
+        _log.Lines.ShouldNotContain(l => l.Contains("one"));
+    }
+
+    [Fact]
+    public async Task A_huge_item_has_a_capped_preview_but_full_copy_and_paste()
+    {
+        var plugin = Plugin();
+        var text = new string('a', 99_999) + "z";
+        Copy(text);
+
+        var row = (await Query(plugin, "")).Single();
+
+        row.PreviewText!.Length.ShouldBe(20_001);
+        row.PreviewText.ShouldEndWith("…");
+        await plugin.InvokeAsync(new PluginActionRequest(row.Id, "paste"), CancellationToken.None);
+        _host.Calls[0].Length.ShouldBe("paste:".Length + 100_000);
+    }
+
+    [Fact]
+    public async Task The_preview_cut_does_not_split_a_surrogate_pair()
+    {
+        var plugin = Plugin();
+        Copy(new string('a', 19_999) + "\U0001F600" + "tail");
+
+        var row = (await Query(plugin, "")).Single();
+
+        row.PreviewText.ShouldBe(new string('a', 19_999) + "…");
+    }
+
+    [Fact]
     public async Task Clear_empties_the_history_and_deletes_the_file()
     {
         var plugin = Plugin();
@@ -237,7 +290,7 @@ public sealed class ClipboardPluginTests : IDisposable
     }
 
     [Fact]
-    public async Task Start_loads_the_saved_history_without_saving_again()
+    public async Task Start_loads_the_saved_history()
     {
         var first = Plugin();
         Copy("kept");
@@ -357,6 +410,14 @@ public sealed class ClipboardPluginTests : IDisposable
         public List<string> Calls { get; } = [];
         public Exception? PasteFails { get; set; }
         public Exception? SetFails { get; set; }
+        public Exception? NotifyFails { get; set; }
+        public int Notifications { get; private set; }
+
+        public Task NotifyDataChangedAsync(CancellationToken ct)
+        {
+            Notifications++;
+            return NotifyFails is { } e ? Task.FromException(e) : Task.CompletedTask;
+        }
         public Action? OnPaste { get; set; }
         public Action? OnSet { get; set; }
 

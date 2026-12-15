@@ -83,7 +83,13 @@ public sealed class HistoryStore(string dataDirectory, IPluginLogger logger, Tim
             try
             {
                 var json = JsonSerializer.SerializeToUtf8Bytes(new HistoryFile(Version, [.. items]), HistoryJsonContext.Default.HistoryFile);
-                File.WriteAllBytes(temp, DpapiInterop.Protect(json));
+                using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(DpapiInterop.Protect(json));
+                    // On disk before the rename: a power cut must not leave the new name on unwritten data.
+                    stream.Flush(flushToDisk: true);
+                }
+
                 File.Move(temp, FilePath, overwrite: true);
             }
             catch

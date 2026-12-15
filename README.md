@@ -4,7 +4,7 @@ An [Ignis](https://brudvik.com/ignis) plugin (`ignis.clipboard`) that keeps the 
 
 ## Using it
 
-Type `cb` in Ignis. The list shows what you copied, newest first, up to 50 rows. Add words after `cb` to narrow it: an item is shown only if it contains every word (case does not matter). With nothing copied yet, the list says "Nothing copied yet".
+Type `cb` in Ignis. The list shows what you copied, newest first, as many rows as Ignis's Max results setting shows. Add words after `cb` to find older ones: an item is shown only if it contains every word (case does not matter). With nothing copied yet, the list says "Nothing copied yet".
 
 | Key | Action |
 | --- | --- |

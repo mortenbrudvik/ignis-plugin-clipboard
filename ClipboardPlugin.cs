@@ -12,6 +12,7 @@ namespace Ignis.Plugin.Clipboard;
 public sealed class ClipboardPlugin : IQueryHandler, IActionHandler, IPluginStartup, IAsyncDisposable
 {
     internal const int MaxRows = 50;
+    internal const int MaxPreviewLength = 20_000;
     internal const int DefaultMaxItems = 200;
     internal const int DefaultMaxAgeDays = 30;
     private static readonly TimeSpan SaveInterval = TimeSpan.FromSeconds(2);
@@ -56,7 +57,7 @@ public sealed class ClipboardPlugin : IQueryHandler, IActionHandler, IPluginStar
     public Task StartAsync(PluginContext context, CancellationToken ct)
     {
         _logger = context.Logger;
-        _host = new SdkHostCalls(context.Host);
+        _host = new SdkHostCalls(context.Host, context.Items);
         _listener = _listenerFactory!(context);
         _store = _storeFactory!(context);
         _limits = ReadLimits(context.Settings);
@@ -66,7 +67,8 @@ public sealed class ClipboardPlugin : IQueryHandler, IActionHandler, IPluginStar
 
     /// <summary>
     /// Start-up, in this order: load the store, load the history, apply the limits, then subscribe what saves it
-    /// (after the load, so start-up needs no save), the settings and the listener.
+    /// (after the load, so the load itself starts no save), the settings and the listener. Start-up then requests one
+    /// save, which persists what the age pruning dropped.
     /// </summary>
     internal void Start(Action? subscribeSettings = null)
     {
@@ -152,7 +154,7 @@ public sealed class ClipboardPlugin : IQueryHandler, IActionHandler, IPluginStar
             yield return new PluginResult(item.Id, RowText.Title(item.Text))
             {
                 Subtitle = RowText.Subtitle(item, now),
-                PreviewText = item.Text,
+                PreviewText = Preview(item.Text),
                 Actions =
                 [
                     // Ignis must hide first: the paste goes to the window that was in front.
@@ -169,6 +171,15 @@ public sealed class ClipboardPlugin : IQueryHandler, IActionHandler, IPluginStar
         }
     }
 
+    /// <summary>The preview is capped: a row with a very long text would be too large to send.</summary>
+    internal static string Preview(string text)
+    {
+        if (text.Length <= MaxPreviewLength)
+            return text;
+        var length = char.IsHighSurrogate(text[MaxPreviewLength - 1]) ? MaxPreviewLength - 1 : MaxPreviewLength;
+        return text[..length] + "…";
+    }
+
     public async Task<ActionOutcome> InvokeAsync(PluginActionRequest request, CancellationToken ct)
     {
         switch (request.ActionId)
@@ -176,11 +187,12 @@ public sealed class ClipboardPlugin : IQueryHandler, IActionHandler, IPluginStar
             case "paste":
                 return await PasteAsync(request.ResultId, ct).ConfigureAwait(false);
             case "remove":
-                if (request.ResultId is { } id)
-                    _history?.Remove(id);
+                if (request.ResultId is { } id && _history?.Remove(id) == true)
+                    await NotifyDataChangedAsync(ct).ConfigureAwait(false);
                 return ActionOutcome.KeepWindowOpen;
             case "clear":
                 Clear();
+                await NotifyDataChangedAsync(ct).ConfigureAwait(false);
                 return ActionOutcome.KeepWindowOpen;
             default:
                 return ActionOutcome.KeepWindowOpen;
@@ -219,6 +231,19 @@ public sealed class ClipboardPlugin : IQueryHandler, IActionHandler, IPluginStar
 
         _history!.Add(text, _time.GetUtcNow());
         return ActionOutcome.Hide;
+    }
+
+    /// <summary>Ignis does not search again after a keep-open action unless the plugin says its data changed.</summary>
+    private async Task NotifyDataChangedAsync(CancellationToken ct)
+    {
+        try
+        {
+            await _host!.NotifyDataChangedAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            LogHostFailure("Ignis could not be told the history changed", e);
+        }
     }
 
     private void LogHostFailure(string message, Exception e) =>
