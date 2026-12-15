@@ -22,7 +22,7 @@ public sealed class HistoryStoreTests : IDisposable
 
     public void Dispose() => Directory.Delete(_dir, true);
 
-    private HistoryStore Store() => new(_dir, _log);
+    private HistoryStore Store() => new(_dir, _log, TimeSpan.FromMilliseconds(5));
 
     private static ClipboardItem[] Items() =>
     [
@@ -124,6 +124,97 @@ public sealed class HistoryStoreTests : IDisposable
     {
         Store().Save(Items());
         Directory.GetFiles(_dir, "*.tmp").ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void A_file_that_cannot_be_read_now_is_never_overwritten()
+    {
+        var items = Items();
+        Store().Save(items);
+        var path = Path.Combine(_dir, "history.dat");
+        var store = Store();
+
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            store.Load().ShouldBeEmpty();
+            store.LastLoadStatus.ShouldBe(LoadStatus.NotReadNow);
+            Should.Throw<IOException>(() => store.Save([items[0]]));
+        }
+
+        Store().Load().ShouldBe(items);
+        store.Load().ShouldBe(items);
+        store.LastLoadStatus.ShouldBe(LoadStatus.Loaded);
+        Should.NotThrow(() => store.Save([items[0]]));
+        Store().Load().Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public void Save_reads_again_and_goes_ahead_once_the_file_can_be_read()
+    {
+        var items = Items();
+        Store().Save(items);
+        var store = Store();
+        using (new FileStream(Path.Combine(_dir, "history.dat"), FileMode.Open, FileAccess.Read, FileShare.None))
+            store.Load();
+
+        Should.NotThrow(() => store.Save([items[1]]));
+        Store().Load().Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public void A_file_denied_by_the_ACL_is_not_read_now_and_not_overwritten()
+    {
+        var items = Items();
+        Store().Save(items);
+        var info = new FileInfo(Path.Combine(_dir, "history.dat"));
+        var me = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+        var deny = new System.Security.AccessControl.FileSystemAccessRule(me,
+            System.Security.AccessControl.FileSystemRights.ReadData,
+            System.Security.AccessControl.AccessControlType.Deny);
+        var acl = info.GetAccessControl();
+        acl.AddAccessRule(deny);
+        info.SetAccessControl(acl);
+        var store = Store();
+        try
+        {
+            store.Load().ShouldBeEmpty();
+            store.LastLoadStatus.ShouldBe(LoadStatus.NotReadNow);
+            Should.Throw<IOException>(() => store.Save([items[0]]));
+        }
+        finally
+        {
+            acl = info.GetAccessControl();
+            acl.RemoveAccessRule(deny);
+            info.SetAccessControl(acl);
+        }
+
+        Store().Load().ShouldBe(items);
+    }
+
+    [Fact]
+    public void Delete_removes_every_copy_in_the_folder()
+    {
+        var store = Store();
+        store.Save(Items());
+        File.WriteAllBytes(Path.Combine(_dir, "history.dat.tmp"), [1]);
+        File.WriteAllBytes(Path.Combine(_dir, "history.unreadable-20260101-000000.dat"), [1]);
+        File.WriteAllBytes(Path.Combine(_dir, "history.unreadable-20260101-000000-1.dat"), [1]);
+        File.WriteAllBytes(Path.Combine(_dir, "other.txt"), [1]);
+
+        store.Delete();
+
+        Directory.GetFiles(_dir).Select(Path.GetFileName).ShouldBe(["other.txt"]);
+    }
+
+    [Fact]
+    public void Delete_after_a_failed_read_lets_saving_start_again()
+    {
+        var store = Store();
+        store.Save(Items());
+        using (new FileStream(Path.Combine(_dir, "history.dat"), FileMode.Open, FileAccess.Read, FileShare.None))
+            store.Load();
+        store.Delete();
+        Should.NotThrow(() => store.Save([Items()[0]]));
     }
 
     private void AssertSetAside()

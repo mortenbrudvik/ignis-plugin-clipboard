@@ -79,4 +79,73 @@ public sealed class DebouncedSaverTests
         time.Advance(Interval);
         errors.Count.ShouldBe(2);
     }
+
+    [Fact]
+    public async Task Saves_never_overlap_and_a_request_during_a_save_is_saved_after_it()
+    {
+        var time = new FakeTimeProvider();
+        var gate = new ManualResetEventSlim();
+        var entered = new ManualResetEventSlim();
+        var running = 0;
+        var maxRunning = 0;
+        var saves = 0;
+        var saver = new DebouncedSaver(() =>
+        {
+            var now = Interlocked.Increment(ref running);
+            maxRunning = Math.Max(maxRunning, now);
+            Interlocked.Increment(ref saves);
+            entered.Set();
+            gate.Wait();
+            Interlocked.Decrement(ref running);
+        }, Interval, time);
+
+        saver.Request();
+        var first = Task.Run(() => time.Advance(Interval));
+        entered.Wait(TimeSpan.FromSeconds(5)).ShouldBeTrue();
+
+        saver.Request();
+        time.Advance(Interval);
+        maxRunning.ShouldBe(1);
+        saves.ShouldBe(1);
+
+        gate.Set();
+        await first;
+        time.Advance(Interval);
+        saves.ShouldBe(2);
+        maxRunning.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Dispose_waits_for_a_running_save_and_then_saves_the_folded_request()
+    {
+        var time = new FakeTimeProvider();
+        var gate = new ManualResetEventSlim();
+        var entered = new ManualResetEventSlim();
+        var running = 0;
+        var maxRunning = 0;
+        var saves = 0;
+        var saver = new DebouncedSaver(() =>
+        {
+            maxRunning = Math.Max(maxRunning, Interlocked.Increment(ref running));
+            Interlocked.Increment(ref saves);
+            entered.Set();
+            gate.Wait();
+            Interlocked.Decrement(ref running);
+        }, Interval, time);
+
+        saver.Request();
+        var first = Task.Run(() => time.Advance(Interval));
+        entered.Wait(TimeSpan.FromSeconds(5)).ShouldBeTrue();
+        saver.Request();
+
+        var dispose = Task.Run(async () => await saver.DisposeAsync());
+        await Task.Delay(100);
+        dispose.IsCompleted.ShouldBeFalse();
+
+        gate.Set();
+        await first;
+        await dispose;
+        saves.ShouldBe(2);
+        maxRunning.ShouldBe(1);
+    }
 }
