@@ -12,9 +12,10 @@ public static class PrivateFormats
     ];
 
     /// <summary>
-    /// The decision from what was gathered: skipped when the enumeration failed (formats may have been missed), or when
-    /// the names say so. <paramref name="readCanInclude"/> is called, with the name as this clipboard spelled it, only when
-    /// a <c>CanIncludeInClipboardHistory</c> format is present (names are case-insensitive).
+    /// The decision from what was gathered: skipped when the enumeration failed (formats may have been missed), when a
+    /// <c>CanIncludeInClipboardHistory</c> format is present but its value cannot be read, or when the names say so.
+    /// <paramref name="readCanInclude"/> is called, with the name as this clipboard spelled it, only when that format is
+    /// present (names are case-insensitive); it returns null when the value cannot be read.
     /// </summary>
     public static bool ShouldSkip(IReadOnlyCollection<string> formatNames, Func<string, uint?> readCanInclude, bool enumerationFailed)
     {
@@ -26,6 +27,8 @@ public static class PrivateFormats
             if (string.Equals(name, CanIncludeInClipboardHistory, StringComparison.OrdinalIgnoreCase))
             {
                 canInclude = readCanInclude(name);
+                if (canInclude is null)
+                    return true; // present but unreadable: when in doubt, the copy is not kept
                 break;
             }
 

@@ -17,7 +17,7 @@ public class ManifestTests
         root.GetProperty("startup").GetString().ShouldBe("eager");
         root.GetProperty("protocolVersion").GetInt32().ShouldBe(1);
         root.GetProperty("minIgnisVersion").GetString().ShouldBe("2.2.0");
-        root.GetProperty("version").GetString().ShouldBe("1.0.0");
+        root.GetProperty("version").GetString().ShouldBe("1.0.1");
         root.GetProperty("author").GetString().ShouldBe("Morten Brudvik");
         root.GetProperty("description").GetString().ShouldBe(
             "Search and paste text you copied. Keeps your last items encrypted on this PC; skips what password managers mark as private. Type 'cb'.");

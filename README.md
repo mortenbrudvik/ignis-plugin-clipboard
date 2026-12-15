@@ -30,9 +30,11 @@ The file is encrypted with Windows DPAPI for the current Windows user, so it can
 
 If `history.dat` cannot be read (it is damaged or was encrypted for another user), it is not deleted: it is renamed `history.unreadable-<date>-<time>.dat` and the history starts empty.
 
+When a save fails (another program, such as an antivirus scanner, briefly has `history.dat` open), it is tried again by itself: after 4 seconds, then 8, 16 and so on, at most a minute apart, until it works. A file that could not be read when Ignis started is never saved over; once it can be read, what you copied meanwhile is merged into it.
+
 ## What is never kept
 
-Programs such as password managers mark what they copy as private. Text is skipped, without being read, when the clipboard carries the `ExcludeClipboardContentFromMonitorProcessing` or `Clipboard Viewer Ignore` format, or a `CanIncludeInClipboardHistory` format with the value 0. It is also skipped when the clipboard's formats cannot be listed.
+Programs such as password managers mark what they copy as private. Text is skipped, without being read, when the clipboard carries the `ExcludeClipboardContentFromMonitorProcessing` or `Clipboard Viewer Ignore` format, or a `CanIncludeInClipboardHistory` format with the value 0. It is also skipped when the clipboard's formats cannot be listed, or when that `CanIncludeInClipboardHistory` value cannot be read.
 
 ## What it cannot see
 

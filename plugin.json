@@ -2,7 +2,7 @@
   "id": "ignis.clipboard",
   "name": "Clipboard History",
   "description": "Search and paste text you copied. Keeps your last items encrypted on this PC; skips what password managers mark as private. Type 'cb'.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Morten Brudvik",
   "protocolVersion": 1,
   "minIgnisVersion": "2.2.0",

@@ -3,7 +3,9 @@ namespace Ignis.Plugin.Clipboard;
 /// <summary>
 /// Runs <c>save</c> at most once per <c>interval</c>: the first request starts the wait, requests during it fold into
 /// that save. Two saves never run at once: a request during a running save is saved one interval after it ends. A
-/// failing save is reported to <c>onError</c>; it never escapes <see cref="Request"/> or the timer.
+/// failing save is reported to <c>onError</c> (it never escapes <see cref="Request"/> or the timer) and is tried again
+/// without a new request, after twice the interval, then twice that, up to <see cref="MaxRetryDelay"/>; a save that
+/// works brings the wait back to the interval.
 /// <see cref="DisposeAsync"/> waits for a running save, then runs a pending one at once.
 /// </summary>
 public sealed class DebouncedSaver : IAsyncDisposable
@@ -17,6 +19,10 @@ public sealed class DebouncedSaver : IAsyncDisposable
     private bool _pending;
     private bool _saving;
     private bool _disposed;
+    private int _failures;
+
+    /// <summary>The longest wait before a failed save is tried again.</summary>
+    public static readonly TimeSpan MaxRetryDelay = TimeSpan.FromMinutes(1);
 
     public DebouncedSaver(Action save, TimeSpan interval, TimeProvider time, Action<Exception>? onError = null)
     {
@@ -74,31 +80,54 @@ public sealed class DebouncedSaver : IAsyncDisposable
             _saving = true;
         }
 
+        var saved = false;
         try
         {
             lock (_saveLock)
-                RunSave();
+                saved = RunSave();
         }
         finally
         {
             lock (_gate)
             {
                 _saving = false;
+                if (saved)
+                {
+                    _failures = 0;
+                }
+                else
+                {
+                    _failures++;
+                    _pending = true; // what failed to be saved is still to be saved
+                }
+
                 if (_pending && !_disposed)
-                    _timer.Change(_interval, Timeout.InfiniteTimeSpan);
+                    _timer.Change(saved ? _interval : RetryDelay(), Timeout.InfiniteTimeSpan);
             }
         }
     }
 
-    private void RunSave()
+    /// <summary>Twice the interval after the first failure, doubling after each one, at most <see cref="MaxRetryDelay"/>.</summary>
+    private TimeSpan RetryDelay()
+    {
+        var delay = _interval;
+        for (var i = 0; i < _failures && delay < MaxRetryDelay; i++)
+            delay += delay;
+        return delay < MaxRetryDelay ? delay : MaxRetryDelay;
+    }
+
+    /// <summary>Runs the save; false when it failed (the failure went to <c>onError</c>).</summary>
+    private bool RunSave()
     {
         try
         {
             _save();
+            return true;
         }
         catch (Exception ex)
         {
             try { _onError?.Invoke(ex); } catch { }
+            return false;
         }
     }
 }

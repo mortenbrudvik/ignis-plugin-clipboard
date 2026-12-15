@@ -51,6 +51,10 @@ public sealed class PrivateFormatsTests
         PrivateFormats.ShouldSkip(["HTML Format"], _ => null, enumerationFailed: true).ShouldBeTrue();
 
     [Fact]
+    public void An_unreadable_can_include_value_is_skipped() =>
+        PrivateFormats.ShouldSkip(["Text", "CanIncludeInClipboardHistory"], _ => null, enumerationFailed: false).ShouldBeTrue();
+
+    [Fact]
     public void A_marker_is_still_skipped_when_enumeration_worked() =>
         PrivateFormats.ShouldSkip(["Clipboard Viewer Ignore"], _ => null, enumerationFailed: false).ShouldBeTrue();
 }

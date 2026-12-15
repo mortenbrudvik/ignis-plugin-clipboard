@@ -27,6 +27,55 @@ public sealed class DebouncedSaverTests
     }
 
     [Fact]
+    public void A_failed_save_is_tried_again_after_a_longer_wait()
+    {
+        var time = new FakeTimeProvider();
+        var attempts = 0;
+        var saver = new DebouncedSaver(() => { if (++attempts == 1) throw new IOException("locked"); }, Interval, time);
+
+        saver.Request();
+        time.Advance(Interval);
+        attempts.ShouldBe(1);
+        time.Advance(TimeSpan.FromSeconds(3.9));
+        attempts.ShouldBe(1, "the retry waits twice the interval");
+        time.Advance(TimeSpan.FromSeconds(0.1));
+        attempts.ShouldBe(2);
+        time.Advance(TimeSpan.FromMinutes(5));
+        attempts.ShouldBe(2, "a save that worked is not repeated");
+    }
+
+    [Fact]
+    public void Repeated_failures_wait_longer_each_time_up_to_a_minute()
+    {
+        var time = new FakeTimeProvider();
+        var start = time.GetUtcNow();
+        var at = new List<double>();
+        var saver = new DebouncedSaver(() => { at.Add((time.GetUtcNow() - start).TotalSeconds); throw new IOException("locked"); }, Interval, time);
+
+        saver.Request();
+        for (var i = 0; i < 400; i++)
+            time.Advance(TimeSpan.FromSeconds(1));
+
+        at.Take(7).ShouldBe([2, 6, 14, 30, 62, 122, 182]);
+    }
+
+    [Fact]
+    public void After_a_retry_that_worked_the_next_request_waits_the_usual_interval()
+    {
+        var time = new FakeTimeProvider();
+        var attempts = 0;
+        var saver = new DebouncedSaver(() => { if (++attempts == 1) throw new IOException("locked"); }, Interval, time);
+
+        saver.Request();
+        time.Advance(Interval);
+        time.Advance(Interval + Interval);
+        attempts.ShouldBe(2);
+        saver.Request();
+        time.Advance(Interval);
+        attempts.ShouldBe(3);
+    }
+
+    [Fact]
     public void A_request_after_a_save_makes_a_second_save()
     {
         var time = new FakeTimeProvider();
@@ -75,8 +124,8 @@ public sealed class DebouncedSaverTests
         Should.NotThrow(() => time.Advance(Interval));
         errors.Count.ShouldBe(1);
 
-        saver.Request();
-        time.Advance(Interval);
+        // No new request is needed: the failed save is tried again by itself, after twice the interval.
+        Should.NotThrow(() => time.Advance(Interval + Interval));
         errors.Count.ShouldBe(2);
     }
 
