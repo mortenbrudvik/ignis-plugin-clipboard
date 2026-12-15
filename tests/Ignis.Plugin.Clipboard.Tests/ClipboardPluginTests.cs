@@ -121,15 +121,66 @@ public sealed class ClipboardPluginTests : IDisposable
     }
 
     [Fact]
-    public async Task Paste_with_another_host_error_throws()
+    public async Task Paste_with_another_host_error_copies_instead_and_moves_the_item_up()
     {
         var plugin = Plugin();
         Copy("one");
-        _host.PasteFails = new PluginHostException(ProtocolInfo.InvalidParams, "bad");
+        Copy("two");
+        _time.Advance(TimeSpan.FromSeconds(1));
+        _host.PasteFails = new PluginHostException(ProtocolInfo.InvalidParams, "secret one");
 
-        await Should.ThrowAsync<PluginHostException>(() => plugin.InvokeAsync(
+        var outcome = await plugin.InvokeAsync(
+            new PluginActionRequest(ClipboardHistory.IdOf("one"), "paste"), CancellationToken.None);
+
+        outcome.KeepOpen.ShouldBeFalse();
+        _host.Calls.ShouldBe(["paste:one", "set:one"]);
+        _listener.Suppressed.ShouldBeFalse();
+        (await Query(plugin, "")).Select(r => r.Title).ShouldBe(["one", "two"]);
+        _log.Lines.ShouldNotContain(l => l.Contains("one"));
+    }
+
+    [Fact]
+    public async Task Paste_when_copying_fails_too_does_not_throw_and_moves_the_item_up()
+    {
+        var plugin = Plugin();
+        Copy("one");
+        Copy("two");
+        _time.Advance(TimeSpan.FromSeconds(1));
+        _host.PasteFails = new TimeoutException("one");
+        _host.SetFails = new PluginHostException(ProtocolInfo.InvalidParams, "one");
+
+        var outcome = await plugin.InvokeAsync(
+            new PluginActionRequest(ClipboardHistory.IdOf("one"), "paste"), CancellationToken.None);
+
+        outcome.KeepOpen.ShouldBeFalse();
+        (await Query(plugin, "")).Select(r => r.Title).ShouldBe(["one", "two"]);
+        _log.Lines.ShouldNotContain(l => l.Contains("one"));
+    }
+
+    [Fact]
+    public async Task Paste_that_is_cancelled_is_not_swallowed()
+    {
+        var plugin = Plugin();
+        Copy("one");
+        _host.PasteFails = new OperationCanceledException();
+
+        await Should.ThrowAsync<OperationCanceledException>(() => plugin.InvokeAsync(
             new PluginActionRequest(ClipboardHistory.IdOf("one"), "paste"), CancellationToken.None));
         _listener.Suppressed.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task The_query_returns_at_most_50_rows_newest_first()
+    {
+        var plugin = Plugin(limits: (1000, 30));
+        for (var i = 0; i < 120; i++)
+            Copy("item " + i);
+
+        var rows = await Query(plugin, "");
+
+        rows.Count.ShouldBe(50);
+        rows[0].Title.ShouldBe("item 119");
+        rows[49].Title.ShouldBe("item 70");
     }
 
     [Fact]
@@ -231,19 +282,51 @@ public sealed class ClipboardPluginTests : IDisposable
         Store().Load().Select(i => i.Text).ShouldBe(["last words"]);
     }
 
-    [Fact]
-    public async Task An_unreadable_file_is_merged_with_what_was_copied_once_it_can_be_read()
-    {
-        // The file is unreadable at start (NeedsLoad); the first save skips, nothing is overwritten.
-        var path = Path.Combine(_dir, "history.dat");
-        await File.WriteAllBytesAsync(path, [1, 2, 3]);
-        var plugin = Plugin();
+    private string DatPath => Path.Combine(_dir, "history.dat");
 
-        Copy("fresh");
+    private static ClipboardItem Saved(string text, int minute) =>
+        new(ClipboardHistory.IdOf(text), text, new DateTimeOffset(2026, 12, 15, 11, minute, 0, TimeSpan.Zero));
+
+    [Fact]
+    public async Task A_file_locked_at_start_is_merged_with_what_was_copied_once_it_can_be_read()
+    {
+        Store().Save([Saved("old one", 1), Saved("old two", 2)]);
+        ClipboardPlugin plugin;
+        FileStream? locked = new(DatPath, FileMode.Open, FileAccess.Read, FileShare.None);
+        try
+        {
+            plugin = Plugin();
+            plugin.History!.Snapshot().ShouldBeEmpty();
+            Copy("fresh");
+        }
+        finally
+        {
+            locked.Dispose();
+        }
+
         _time.Advance(TimeSpan.FromSeconds(3));
 
+        Store().Load().Select(i => i.Text).ShouldBe(["fresh", "old two", "old one"], ignoreOrder: true);
+        plugin.History!.Snapshot().Select(i => i.Text).ShouldContain("old one");
+        await plugin.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task A_file_still_locked_at_the_save_is_left_as_it_is_and_nothing_throws()
+    {
+        Store().Save([Saved("old one", 1)]);
+        var before = await File.ReadAllBytesAsync(DatPath);
+        ClipboardPlugin plugin;
+        using (new FileStream(DatPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            plugin = Plugin();
+            Copy("fresh");
+            _time.Advance(TimeSpan.FromSeconds(3));
+        }
+
+        (await File.ReadAllBytesAsync(DatPath)).ShouldBe(before);
         _log.Lines.ShouldNotContain(l => l.Contains("fresh"));
-        plugin.History!.Snapshot().Select(i => i.Text).ShouldContain("fresh");
+        plugin.History!.Snapshot().Select(i => i.Text).ShouldBe(["fresh"]);
     }
 
     [Fact]
@@ -273,6 +356,7 @@ public sealed class ClipboardPluginTests : IDisposable
     {
         public List<string> Calls { get; } = [];
         public Exception? PasteFails { get; set; }
+        public Exception? SetFails { get; set; }
         public Action? OnPaste { get; set; }
         public Action? OnSet { get; set; }
 
@@ -287,7 +371,7 @@ public sealed class ClipboardPluginTests : IDisposable
         {
             Calls.Add("set:" + text);
             OnSet?.Invoke();
-            return Task.CompletedTask;
+            return SetFails is { } e ? Task.FromException(e) : Task.CompletedTask;
         }
     }
 

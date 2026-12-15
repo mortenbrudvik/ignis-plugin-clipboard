@@ -11,6 +11,7 @@ namespace Ignis.Plugin.Clipboard;
 /// </summary>
 public sealed class ClipboardPlugin : IQueryHandler, IActionHandler, IPluginStartup, IAsyncDisposable
 {
+    internal const int MaxRows = 50;
     internal const int DefaultMaxItems = 200;
     internal const int DefaultMaxAgeDays = 30;
     private static readonly TimeSpan SaveInterval = TimeSpan.FromSeconds(2);
@@ -145,7 +146,7 @@ public sealed class ClipboardPlugin : IQueryHandler, IActionHandler, IPluginStar
             yield break;
         }
 
-        foreach (var item in items)
+        foreach (var item in items.Take(MaxRows))
         {
             ct.ThrowIfCancellationRequested();
             yield return new PluginResult(item.Id, RowText.Title(item.Text))
@@ -198,18 +199,30 @@ public sealed class ClipboardPlugin : IQueryHandler, IActionHandler, IPluginStar
             {
                 await _host!.PasteAsync(text, ct).ConfigureAwait(false);
             }
-            catch (PluginHostException e) when (e.Code == ProtocolInfo.NotAvailable)
+            catch (Exception e) when (e is not OperationCanceledException)
             {
-                // No window to paste into: copying is what is left.
+                // Nothing to paste into, or Ignis refused: copying is what is left. Ignis is already hidden, so
+                // nothing is thrown at it.
+                LogHostFailure("The clipboard text could not be pasted", e);
             }
 
-            // The pasted item stays on the clipboard.
-            await _host!.SetClipboardTextAsync(text, ct).ConfigureAwait(false);
+            try
+            {
+                // The pasted item stays on the clipboard.
+                await _host!.SetClipboardTextAsync(text, ct).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                LogHostFailure("The clipboard text could not be copied", e);
+            }
         }
 
         _history!.Add(text, _time.GetUtcNow());
         return ActionOutcome.Hide;
     }
+
+    private void LogHostFailure(string message, Exception e) =>
+        _logger?.Warn(message + ": " + e.GetType().Name + (e is PluginHostException h ? " (code " + h.Code + ")" : ""));
 
     private void Clear()
     {

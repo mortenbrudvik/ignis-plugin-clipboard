@@ -4,7 +4,8 @@ namespace Ignis.Plugin.Clipboard.Tests;
 
 public sealed class RowTextTests
 {
-    private static readonly DateTimeOffset Now = new(2026, 12, 15, 14, 30, 0, DateTimeOffset.Now.Offset);
+    private static readonly DateTimeOffset Now = new(
+        new DateTime(2026, 12, 15, 14, 30, 0), TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 12, 15, 14, 30, 0)));
 
     private static ClipboardItem Item(string text, DateTimeOffset at) => new("id", text, at);
 
