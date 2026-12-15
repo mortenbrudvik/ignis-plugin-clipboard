@@ -45,7 +45,7 @@ public sealed class HistoryStore(string dataDirectory, IPluginLogger logger, Tim
     /// the caller has not received. Only a <see cref="Load"/> that succeeds (or finds no file), or <see cref="Delete"/>,
     /// ends this. <see cref="Save"/> throws meanwhile and writes nothing. The caller's save step is: if this is true,
     /// call <see cref="Load"/>; when that succeeded, merge the loaded items into the in-memory history and then save;
-    /// when it did not, skip this save and try again at the next one.
+    /// when it did not, fail this save (throw), so the saver tries again later.
     /// </summary>
     public bool NeedsLoad { get { lock (_gate) return _blocked; } }
 

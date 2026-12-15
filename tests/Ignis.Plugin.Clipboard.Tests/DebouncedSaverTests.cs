@@ -76,6 +76,67 @@ public sealed class DebouncedSaverTests
     }
 
     [Fact]
+    public void An_interval_of_zero_or_less_is_refused()
+    {
+        Should.Throw<ArgumentOutOfRangeException>(() => new DebouncedSaver(() => { }, TimeSpan.Zero, new FakeTimeProvider()));
+        Should.Throw<ArgumentOutOfRangeException>(() => new DebouncedSaver(() => { }, TimeSpan.FromSeconds(-1), new FakeTimeProvider()));
+    }
+
+    [Fact]
+    public void A_request_during_a_failing_save_waits_for_the_retry_and_is_saved_with_it()
+    {
+        var time = new FakeTimeProvider();
+        var attempts = 0;
+        DebouncedSaver? saver = null;
+        saver = new DebouncedSaver(() =>
+        {
+            if (++attempts == 1)
+            {
+                saver!.Request(); // a copy made while the save runs
+                throw new IOException("locked");
+            }
+        }, Interval, time);
+
+        saver.Request();
+        time.Advance(Interval);
+        attempts.ShouldBe(1);
+        time.Advance(Interval);
+        attempts.ShouldBe(1, "the retry delay, not the usual interval, decides the next try");
+        time.Advance(Interval);
+        attempts.ShouldBe(2);
+        time.Advance(TimeSpan.FromMinutes(5));
+        attempts.ShouldBe(2, "the request made during the failed save was saved by the retry");
+    }
+
+    [Fact]
+    public async Task A_save_that_fails_while_dispose_waits_is_tried_once_more_by_dispose()
+    {
+        var time = new FakeTimeProvider();
+        var release = new ManualResetEventSlim();
+        var entered = new ManualResetEventSlim();
+        var attempts = 0;
+        var saver = new DebouncedSaver(() =>
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+            {
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(10));
+                throw new IOException("locked");
+            }
+        }, Interval, time);
+
+        saver.Request();
+        var firing = Task.Run(() => time.Advance(Interval));
+        entered.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
+        var disposing = Task.Run(async () => await saver.DisposeAsync());
+        await Task.Delay(100);
+        release.Set();
+        await Task.WhenAll(firing, disposing).WaitAsync(TimeSpan.FromSeconds(10));
+
+        attempts.ShouldBe(2, "what failed to be saved is saved by dispose's final save");
+    }
+
+    [Fact]
     public void A_request_after_a_save_makes_a_second_save()
     {
         var time = new FakeTimeProvider();

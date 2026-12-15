@@ -128,6 +128,21 @@ public sealed class ClipboardHistory
         RaiseChanged();
     }
 
+    /// <summary>
+    /// Adds the given items to what the list holds now (one per text: the newer copy of a text wins), then prunes. Done
+    /// under the list's lock, so a copy added while the file was being read is kept.
+    /// </summary>
+    public void Merge(IEnumerable<ClipboardItem> items, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            _items = _items.Concat(items).ToList();
+            Normalize(now);
+        }
+
+        RaiseChanged();
+    }
+
     /// <summary>Sorts newest first, drops what is too old or over the cap. True when something was dropped. Call under the lock.</summary>
     private bool Normalize(DateTimeOffset now)
     {

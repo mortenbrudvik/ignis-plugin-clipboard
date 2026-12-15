@@ -26,6 +26,7 @@ public sealed class DebouncedSaver : IAsyncDisposable
 
     public DebouncedSaver(Action save, TimeSpan interval, TimeProvider time, Action<Exception>? onError = null)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(interval, TimeSpan.Zero);
         _save = save;
         _interval = interval;
         _onError = onError;
@@ -80,29 +81,33 @@ public sealed class DebouncedSaver : IAsyncDisposable
             _saving = true;
         }
 
-        var saved = false;
-        try
+        // The outcome is recorded before _saveLock is let go, so a DisposeAsync waiting for this save sees a failed
+        // save as still pending and runs it once more.
+        lock (_saveLock)
         {
-            lock (_saveLock)
-                saved = RunSave();
-        }
-        finally
-        {
-            lock (_gate)
+            var saved = false;
+            try
             {
-                _saving = false;
-                if (saved)
+                saved = RunSave();
+            }
+            finally
+            {
+                lock (_gate)
                 {
-                    _failures = 0;
-                }
-                else
-                {
-                    _failures++;
-                    _pending = true; // what failed to be saved is still to be saved
-                }
+                    _saving = false;
+                    if (saved)
+                    {
+                        _failures = 0;
+                    }
+                    else
+                    {
+                        _failures++;
+                        _pending = true; // what failed to be saved is still to be saved
+                    }
 
-                if (_pending && !_disposed)
-                    _timer.Change(saved ? _interval : RetryDelay(), Timeout.InfiniteTimeSpan);
+                    if (_pending && !_disposed)
+                        _timer.Change(saved ? _interval : RetryDelay(), Timeout.InfiniteTimeSpan);
+                }
             }
         }
     }

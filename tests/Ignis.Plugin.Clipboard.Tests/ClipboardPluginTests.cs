@@ -383,7 +383,7 @@ public sealed class ClipboardPluginTests : IDisposable
     }
 
     [Fact]
-    public async Task A_file_locked_through_the_first_save_is_merged_on_a_later_try()
+    public void A_file_locked_through_the_first_save_is_merged_on_a_later_try()
     {
         Store().Save([Saved("old one", 1)]);
         ClipboardPlugin plugin;
@@ -398,7 +398,6 @@ public sealed class ClipboardPluginTests : IDisposable
 
         Store().Load().Select(i => i.Text).ShouldBe(["fresh", "old one"]);
         plugin.History!.Snapshot().Select(i => i.Text).ShouldBe(["fresh", "old one"]);
-        await Task.CompletedTask;
     }
 
     [Fact]

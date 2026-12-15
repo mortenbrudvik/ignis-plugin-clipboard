@@ -115,7 +115,7 @@ public sealed class ClipboardPlugin : IQueryHandler, IActionHandler, IPluginStar
             var fileItems = store.Load();
             if (store.NeedsLoad)
                 throw new IOException("history.dat could not be read yet, so it is not saved over; the saver tries again later.");
-            history.Load(fileItems.Concat(history.Snapshot()), _time.GetUtcNow());
+            history.Merge(fileItems, _time.GetUtcNow());
         }
 
         store.Save(history.Snapshot());

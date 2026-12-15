@@ -162,6 +162,26 @@ public class ClipboardHistoryTests
     }
 
     [Fact]
+    public void Merge_keeps_what_is_in_memory_and_adds_the_given_items_one_per_text()
+    {
+        var history = new ClipboardHistory(10, 30);
+        history.Add("copied meanwhile", Now);
+        history.Add("both", Now.AddMinutes(-1));
+        var changes = 0;
+        history.Changed += () => changes++;
+
+        history.Merge(
+        [
+            new ClipboardItem(ClipboardHistory.IdOf("from the file"), "from the file", Now.AddMinutes(-5)),
+            new ClipboardItem(ClipboardHistory.IdOf("both"), "both", Now.AddMinutes(-9)),
+        ], Now);
+
+        history.Snapshot().Select(i => i.Text).ShouldBe(["copied meanwhile", "both", "from the file"]);
+        history.Snapshot().Single(i => i.Text == "both").CopiedAt.ShouldBe(Now.AddMinutes(-1));
+        changes.ShouldBe(1);
+    }
+
+    [Fact]
     public void The_id_is_stable_for_the_same_text_and_differs_for_different_text()
     {
         var a = new ClipboardHistory(200, 30);
