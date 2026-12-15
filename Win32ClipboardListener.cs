@@ -210,9 +210,11 @@ public sealed unsafe class Win32ClipboardListener : IClipboardListener
         {
             if (!IsClipboardFormatAvailable(CF_UNICODETEXT))
                 return null;
-            if (IsPrivate())
+            if (IsPrivate(out var enumerationFailed))
             {
-                _logger.Debug("A clipboard change marked private is skipped.");
+                _logger.Debug(enumerationFailed
+                    ? "The clipboard formats could not be listed; this change is skipped."
+                    : "A clipboard change marked private is skipped.");
                 return null;
             }
             return ReadUnicodeText();
@@ -235,12 +237,14 @@ public sealed unsafe class Win32ClipboardListener : IClipboardListener
         return false;
     }
 
-    private static bool IsPrivate()
+    private static bool IsPrivate(out bool enumerationFailed)
     {
         var names = new List<string>();
-        uint? canInclude = null;
+        var ids = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
         Span<char> buffer = stackalloc char[256];
 
+        // EnumClipboardFormats ends with 0 both at the end and on an error; only the last error tells them apart.
+        Marshal.SetLastPInvokeError(0);
         for (var format = EnumClipboardFormats(0); format != 0; format = EnumClipboardFormats(format))
         {
             if (format < FirstRegisteredFormat)
@@ -253,11 +257,11 @@ public sealed unsafe class Win32ClipboardListener : IClipboardListener
 
             var name = new string(buffer[..length]);
             names.Add(name);
-            if (name == PrivateFormats.CanIncludeInClipboardHistory)
-                canInclude = ReadDword(format);
+            ids[name] = format;
         }
+        enumerationFailed = Marshal.GetLastPInvokeError() != 0;
 
-        return PrivateFormats.ShouldSkip(names, canInclude);
+        return PrivateFormats.ShouldSkip(names, name => ids.TryGetValue(name, out var id) ? ReadDword(id) : null, enumerationFailed);
     }
 
     private static uint? ReadDword(uint format)

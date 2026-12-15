@@ -59,7 +59,7 @@ internal static unsafe partial class ClipboardInterop
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool CloseClipboard();
 
-    [LibraryImport("user32.dll")]
+    [LibraryImport("user32.dll", SetLastError = true)]
     public static partial uint EnumClipboardFormats(uint format);
 
     [LibraryImport("user32.dll", SetLastError = true)]

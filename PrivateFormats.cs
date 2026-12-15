@@ -12,6 +12,27 @@ public static class PrivateFormats
     ];
 
     /// <summary>
+    /// The decision from what was gathered: skipped when the enumeration failed (formats may have been missed), or when
+    /// the names say so. <paramref name="readCanInclude"/> is called, with the name as this clipboard spelled it, only when
+    /// a <c>CanIncludeInClipboardHistory</c> format is present (names are case-insensitive).
+    /// </summary>
+    public static bool ShouldSkip(IReadOnlyCollection<string> formatNames, Func<string, uint?> readCanInclude, bool enumerationFailed)
+    {
+        if (enumerationFailed)
+            return true;
+
+        uint? canInclude = null;
+        foreach (var name in formatNames)
+            if (string.Equals(name, CanIncludeInClipboardHistory, StringComparison.OrdinalIgnoreCase))
+            {
+                canInclude = readCanInclude(name);
+                break;
+            }
+
+        return ShouldSkip(formatNames, canInclude);
+    }
+
+    /// <summary>
     /// True when one of the marker formats is present, or <c>CanIncludeInClipboardHistory</c> is present with the value
     /// 0. <paramref name="canIncludeInClipboardHistory"/> is that format's DWORD, or null when it is absent or unreadable.
     /// </summary>
