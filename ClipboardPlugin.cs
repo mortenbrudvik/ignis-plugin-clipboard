@@ -27,6 +27,7 @@ public sealed class ClipboardPlugin : IQueryHandler, IActionHandler, IPluginStar
     private IPluginLogger? _logger;
     private ClipboardHistory? _history;
     private DebouncedSaver? _saver;
+    private SaveFailureLog? _saveFailures;
     private (int MaxItems, int MaxAgeDays) _limits = (DefaultMaxItems, DefaultMaxAgeDays);
     private int _disposed;
 
@@ -81,6 +82,7 @@ public sealed class ClipboardPlugin : IQueryHandler, IActionHandler, IPluginStar
         history.SetLimits(_limits.MaxItems, _limits.MaxAgeDays, now);
         _history = history;
 
+        _saveFailures = _logger is null ? null : new SaveFailureLog(_logger, _time);
         var saver = new DebouncedSaver(SaveHistory, SaveInterval, _time, OnSaveError);
         _saver = saver;
         history.Changed += saver.Request;
@@ -119,10 +121,10 @@ public sealed class ClipboardPlugin : IQueryHandler, IActionHandler, IPluginStar
         }
 
         store.Save(history.Snapshot());
+        _saveFailures?.Succeeded();
     }
 
-    private void OnSaveError(Exception ex) =>
-        _logger?.Warn("The clipboard history could not be saved: " + ex.GetType().Name);
+    private void OnSaveError(Exception ex) => _saveFailures?.Failed(ex);
 
     private void OnTextCopied(string text)
     {
