@@ -1,71 +1,64 @@
-# Ignis.Plugin.Clipboard
+# Clipboard History
 
-A plugin for Ignis, the launcher for Windows 11. Type `cb` and some text in Ignis, and the plugin
-shows the text in upper case; Enter copies it. Make it do what you want in `the query handler, and set
-its name, description and author in `plugin.json`.
+An [Ignis](https://brudvik.com/ignis) plugin (`ignis.clipboard`) that keeps the text you copy and lets you search and paste it again. It needs Ignis 2.2.0 or later.
 
-## Build the plugin
+## Using it
 
-```powershell
+Type `cb` in Ignis. The list shows what you copied, newest first, up to 50 rows. Add words after `cb` to narrow it: an item is shown only if it contains every word (case does not matter). With nothing copied yet, the list says "Nothing copied yet".
+
+| Key | Action |
+| --- | --- |
+| Enter | Paste the item into the window that was in front before Ignis opened |
+| Alt+C | Copy the item to the clipboard without pasting |
+| Ctrl+Shift+Delete | Remove the item from the history |
+| Tab (actions menu) | Clear history: removes every item, after you confirm "Clear clipboard history?" |
+
+Pasting also leaves the item on the clipboard. If Ignis cannot paste (for example there is no window to paste into), the item is copied instead. Either way the item moves to the top of the list.
+
+## What is kept
+
+- Text only. Images, files and other formats are ignored.
+- Text up to 100,000 characters. Empty text, text of only white space and longer text are not kept.
+- Copying the same text again moves it to the top; it is not listed twice.
+- By default the last 200 items, each for up to 30 days. Change this in Ignis Settings under this plugin: "Items to keep" (10 to 1000) and "Forget items after (days)" (1 to 365). A lower limit applies at once.
+
+## Where and how it is stored
+
+The history is in `history.dat` in the plugin's data folder, normally `%LOCALAPPDATA%\Ignis\PluginData\ignis.clipboard\`. (The Microsoft Store build of Ignis keeps it under the package's `LocalCache` folder instead.)
+
+The file is encrypted with Windows DPAPI for the current Windows user, so it can be read only by that user on this PC. It is written through a temporary file and at most once every 2 seconds, and once more when the plugin shuts down. Clipboard text is never written to the logs.
+
+If `history.dat` cannot be read (it is damaged or was encrypted for another user), it is not deleted: it is renamed `history.unreadable-<date>-<time>.dat` and the history starts empty.
+
+## What is never kept
+
+Programs such as password managers mark what they copy as private. Text is skipped, without being read, when the clipboard carries the `ExcludeClipboardContentFromMonitorProcessing` or `Clipboard Viewer Ignore` format, or a `CanIncludeInClipboardHistory` format with the value 0. It is also skipped when the clipboard's formats cannot be listed.
+
+## What it cannot see
+
+Only copies made while Ignis is running and this plugin is running are recorded. Anything copied while Ignis is closed, or after the plugin has stopped or crashed, is not in the history.
+
+## Permissions
+
+- `clipboard`: to watch the clipboard for copied text and to put an item back on it (Alt+C and after a paste).
+- `paste`: to paste the chosen item into the window that was in front.
+
+## Removing it
+
+"Clear history" deletes `history.dat`, `history.dat.tmp` and every `history.unreadable-*.dat`. Uninstalling the plugin does not delete the data folder, so `history.dat` stays on the PC: clear the history first if you want it gone.
+
+## Building and releasing
+
+The plugin is built with the Ignis Plugin SDK (`Ignis.Plugins.Sdk` 1.1.0) as a Native AOT executable.
+
+```
+dotnet build
+dotnet test
 dotnet publish -c Release
 ```
 
-This compiles the plugin with Native AOT, as one exe that needs no .NET runtime, and writes the installable
-package `bin\Release\ignis.clipboard-1.0.0.zip` (named after `id` and `version` in `plugin.json`). Use
-`dotnet publish`; Visual Studio's Publish command isn't supported.
+`dotnet publish -c Release` writes the plugin's ZIP to `bin/Release`. To release, set `version` in `plugin.json` and push a tag that is `v` plus that version, for example `v1.0.0`. The Release workflow checks the tag against `plugin.json`, publishes, attests the ZIP's origin and creates a GitHub release with the ZIP.
 
-You need:
+## Licence
 
-- the .NET 10 SDK;
-- the C++ build tools, which Native AOT uses: the "Desktop development with C++" workload, in Visual Studio or
-  in the Build Tools for Visual Studio.
-
-If the publish fails with an error about `vswhere`, put Visual Studio's installer folder on `PATH` and publish
-again:
-
-```powershell
-$env:PATH = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PATH"
-dotnet publish -c Release
-```
-
-## Install it in Ignis
-
-Open Ignis's Settings (right-click the Ignis icon in the notification area and choose **Settings...**). Under
-**Plugins**, choose **Install plugin**, pick the ZIP and answer Yes. Then open Ignis and type
-`cb hello`.
-
-To update the plugin, raise `version` in `plugin.json`, publish again and install the new ZIP.
-
-The plugin's log is `Logs\Plugins\ignis.clipboard.log` in Ignis's data folder; the plugin's card in Settings opens it
-with **View log**. The data folder is `%LOCALAPPDATA%\Ignis` with the installer build of Ignis, and
-`%LOCALAPPDATA%\Packages\MortenBrudvik.Ignis_x7deb10xce5bj\LocalCache\Local\Ignis` with the Microsoft Store build
-(unless the installer build made `%LOCALAPPDATA%\Ignis` on that Windows account first).
-
-## Publishing your plugin
-
-This folder (the one with `plugin.json`) must be the root of the repository: GitHub runs only the workflows in
-`.github/workflows` at the root. Push the repository to GitHub. To make a release:
-
-1. Set `version` in `plugin.json` to the version you release (three numbers, such as `0.1.0`) and commit.
-2. Tag the commit `v<version>` (for example `git tag v0.1.0`) and push the tag (`git push origin v0.1.0`).
-
-The workflow in `.github/workflows/release.yml` then checks that the tag matches `version` (`build/check-tag.ps1`),
-builds the ZIP with `dotnet publish -c Release`, attests it and creates a GitHub release with the ZIP attached.
-The attestation proves that this ZIP was built from this commit by this repository's workflow. Check a downloaded
-ZIP with `gh attestation verify <zip> --repo <owner>/<repository>`.
-
-## Getting your plugin listed
-
-The Ignis plugin list takes plugins with a public repository, a license and releases made by this workflow, which
-runs on GitHub's own runners as the list requires. What else it requires, how to send yours, and what the review
-looks at: https://github.com/mortenbrudvik/ignis-plugin-registry/blob/main/CONTRIBUTING.md
-
-Before the first release, make sure the plugin's id (`ignis.clipboard`, the `id` in `plugin.json`) is one that is
-yours, such as `yourname.weather`: the list keeps an id for good, and a plain name is easily taken. Change `id` in
-`plugin.json` before you tag; a new project takes it as an option, `dotnet new ignis-plugin -n Weather --id
-yourname.weather`.
-
-## More
-
-The plugin guide covers results and actions, item sources, settings, secrets, host services and everything in
-`plugin.json`: https://brudvik.com/ignis/plugins
+MIT, copyright Morten Brudvik.
